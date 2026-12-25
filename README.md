@@ -4,6 +4,8 @@
 
 ## 1. 项目简介
 
+额外功能：本地 TF-IDF 旅游攻略 RAG，支持条目检索、重排和来源定位。接入方式、演示命令与限制见 [RAG 扩展说明](docs/RAG_GUIDE.md)。
+
 本项目是一个基于大语言模型（LLM）与**自主编写的原生 Function Calling 智能体引擎**构建的智能旅行规划助手。系统能够根据用户的目的地、出行日期、预算、同行人群与兴趣偏好，主动调度真实天气、日历推算、景点地理/距离测算、本地攻略检索与预算精确核算等外部工具，生成可执行、低幻觉、带数据来源引用的个性化行程方案，并具备完善的安全与防幻觉护栏。
 
 ## 2. 核心功能亮点
@@ -124,6 +126,13 @@ python tests/eval_prompt_versions.py --versions v1 v2 v3
 python tests/eval_prompt_versions.py --versions v1 v2 v3 --mock
 ```
 
+### 6.5 运行旅游攻略 RAG 检索评测
+```bash
+# 运行带引用回查的检索评测（32 道标注题，Top-1 30/30，结果写入 tests/rag_eval_results.json）
+python tests/eval_rag.py --top-k 3
+```
+说明与实测结果见 [docs/RAG_GUIDE.md](docs/RAG_GUIDE.md)。
+
 ## 7. 项目目录结构
 
 ```text
@@ -145,16 +154,22 @@ travel-planner-agent/
 │   ├── prompts.py                  # 集中式 Prompt 模板库（含 V1~V3 迭代记录）
 │   ├── tools.py                    # 工具注册表与 5 个核心工具实现
 │   ├── safety.py                   # 三阶段安全、边界与防幻觉护栏
-│   └── agent.py                    # 智能体核心循环与扩展钩子
+│   ├── agent.py                    # 智能体核心循环与扩展钩子
+│   └── rag.py                      # 本地 TF-IDF 旅游攻略 RAG（切分、召回、重排、引用）
 ├── data/
-│   └── city_guides.json            # 13 座热门城市景点地理与避坑参考库
+│   └── city_guides.json            # 15 座热门城市景点地理与避坑参考库
 ├── tests/
 │   ├── test_core.py                # 核心模块自动化单元测试
+│   ├── test_rag.py                 # RAG 检索器自动化单元测试
 │   ├── questions_sample.json       # 12 道多场景起步测试问题集
-│   └── eval_prompt_versions.py     # Prompt 版本量化评测脚本
+│   ├── eval_prompt_versions.py     # Prompt 版本量化评测脚本
+│   ├── rag_questions.json          # 32 道 RAG 检索标注问题集
+│   ├── eval_rag.py                 # RAG 检索评测脚本
+│   └── rag_eval_results.json       # RAG 评测结果（自动生成）
 └── docs/
     ├── INTERFACE_GUIDE.md          # 前端 / 加分项 / 测试同学对接指南
-    └── PROMPT_ITERATION_LOG.md     # Prompt 迭代日志与报告素材
+    ├── PROMPT_ITERATION_LOG.md     # Prompt 迭代日志与报告素材
+    └── RAG_GUIDE.md                # RAG 实现、测试与评测结果说明
 ```
 
 ## 8. 常见问题（FAQ）

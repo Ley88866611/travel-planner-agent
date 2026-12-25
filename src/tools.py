@@ -213,7 +213,11 @@ class ToolRegistry:
     def __init__(self, retriever: Optional[BaseKnowledgeRetriever] = None) -> None:
         self._tools: Dict[str, ToolDefinition] = {}
         self._city_data: Dict[str, Any] = _load_city_guides()
-        self._retriever: BaseKnowledgeRetriever = retriever or LocalGuideRetriever()
+        if retriever is None:
+            from src.rag import VectorGuideRetriever
+
+            retriever = VectorGuideRetriever()
+        self._retriever: BaseKnowledgeRetriever = retriever
         self._register_builtin_tools()
 
     def set_retriever(self, retriever: BaseKnowledgeRetriever) -> None:
@@ -384,7 +388,7 @@ class ToolRegistry:
             name="search_travel_tips",
             description=(
                 "检索目标城市的本地交通攻略、特色美食、参考日均消费与热门避坑提醒。"
-                "支持后续扩展为向量数据库 RAG 检索。"
+                "使用本地 TF-IDF 向量检索；优先根据 passages 中的 source 标注出处。"
             ),
             parameters={
                 "type": "object",
