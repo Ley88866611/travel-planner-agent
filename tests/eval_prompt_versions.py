@@ -93,7 +93,10 @@ def evaluate_version(
                 "safety_events": [se.event_type for se in resp.safety_events],
                 "latency_ms": latency,
                 "tokens": tokens,
-                "reply_preview": resp.reply[:200].replace("\n", " "),
+                "reply": resp.reply,
+                "tool_details": [tc.to_dict() for tc in resp.tool_calls],
+                "safety_details": [se.to_dict() for se in resp.safety_events],
+                "metadata": resp.metadata.to_dict() if resp.metadata else {},
             }
         )
 
