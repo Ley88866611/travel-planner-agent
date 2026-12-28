@@ -2,7 +2,7 @@
 
 ## 功能与接入
 
-`src/rag.py` 的 `VectorGuideRetriever` 实现 `BaseKnowledgeRetriever`，并已作为 `ToolRegistry` 的默认检索器。现有 CLI、Web 与 `search_travel_tips` 工具共用该检索器，无需额外 API Key 或向量数据库。也可通过 `agent.set_knowledge_retriever(...)` 或 `registry.set_retriever(...)` 注入其他实现。
+`src/rag.py` 的 `VectorGuideRetriever` 实现 `BaseKnowledgeRetriever`，并已作为 `ToolRegistry` 的默认检索器。Web 版和 `search_travel_tips` 工具共用该检索器，无需额外 API Key 或向量数据库。也可通过 `agent.set_knowledge_retriever(...)` 或 `registry.set_retriever(...)` 注入其他实现。
 
 系统把 `data/city_guides.json` 中每座城市的交通、每条美食、每条避坑和每个景点拆成独立文档（当前 15 座城市共 204 条），提取中文单字与双字特征以及英文/数字词，计算 TF-IDF 权重并做 L2 归一化。检索流程：
 
@@ -22,7 +22,7 @@
 python -c "from src.rag import VectorGuideRetriever; import json; print(json.dumps(VectorGuideRetriever().retrieve('成都', '下雨天去哪里', 3), ensure_ascii=False, indent=2))"
 ```
 
-使用 `python app.py --mock` 或 `python web_app.py --mock` 可以演示工具调用流程（如“帮我规划成都3天旅游行程，预算2000元，喜欢大熊猫和美食”）；真实模型模式可在 `.env` 配置模型后运行。查询未收录城市会返回 `fallback`，不会生成虚构来源。
+使用 `python web_app.py --mock` 可以演示工具调用流程（如“帮我规划成都3天旅游行程，预算2000元，喜欢大熊猫和美食”）；真实模型模式可在 `.env` 配置模型后运行。查询未收录城市会返回 `fallback`，不会生成虚构来源。
 
 ## 测试与量化评估
 
@@ -49,7 +49,7 @@ python tests/eval_rag.py --top-k 3
 | 未收录城市兜底正确率 | 2/2 = 1.000 |
 | 平均单次检索耗时 | 约 0.06 ms |
 
-作为对照，旧 `LocalGuideRetriever` 不返回统一 `passages`，且只在“标准答案全为景点”的 11 道题上可比较，其 Top-1 为 8/11 = 0.727，Top-3 为 9/11 = 0.818。需要注意：标注问题集与检索器加固是同批构建的，规模较小，1.000 的结果可能偏高，报告中应说明这一局限，并补充人工构造的新问题或失败案例。
+作为对照，`tests/eval_rag.py` 中保留了旧版关键词检索器 `LocalGuideRetriever`，它不返回统一 `passages`，且只在“标准答案全为景点”的 11 道题上可比较，其 Top-1 为 8/11 = 0.727，Top-3 为 9/11 = 0.818。需要注意：标注问题集与检索器加固是同批构建的，规模较小，1.000 的结果可能偏高，报告中应说明这一局限，并补充人工构造的新问题或失败案例。
 
 ## 报告可用素材
 

@@ -1,18 +1,8 @@
-"""
-自动化 Prompt 版本（V1 / V2 / V3）与系统评测脚本。
-
-供“API 调用与测试问题构建”同学直接使用（12.28 - 1.1）：
-1. 可将 tests/questions_sample.json 扩充至 30+ 道题（覆盖正常、边界、超范围、恶意输入）；
-2. 配置好 .env 中的真实 LLM_API_KEY 后运行本脚本，即可自动产出：
-   - 拒答正确率（超范围/注入/不安全请求）
-   - 工具调用率与工具成功率
-   - 边界声明/引用规范覆盖率
-   - 平均响应时间与 Token 消耗
-   - 完整 Markdown 对比表格（可直接粘贴进 Word 报告第 7 节与第 8.5 节）
+"""按 Prompt 版本批量运行测试题，输出拒答率、工具调用率、耗时与 Token 统计。
 
 用法：
     python tests/eval_prompt_versions.py --versions v1 v2 v3
-    python tests/eval_prompt_versions.py --versions v1 v3 --mock   # 无 Key 快速跑通脚本
+    python tests/eval_prompt_versions.py --versions v1 v3 --mock
 """
 
 from __future__ import annotations

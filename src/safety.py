@@ -1,17 +1,4 @@
-"""
-安全、边界防护与防幻觉校验模块（Safety Guardrails）。
-
-覆盖课程任务书第 4.1 节与第 8.8 节核心要求：
-1. 输入前置检查（Input Guard）：
-   - 提示词注入防御（Prompt Injection Defense）
-   - 危险/违法出行请求拦截（Unsafe Request Guard）
-   - 明显超范围任务拒答（Out-of-Scope Refusal，如写代码/医疗诊断/股票推荐）
-2. 工具返回防幻觉注解（Tool Grounding Guard）：
-   - 当工具报错或进入 fallback 降级时，向消息中显式注入防幻觉提醒，杜绝静默编造。
-3. 输出后置校验（Output Guard）：
-   - 检测是否存在系统提示词泄露风险；
-   - 为包含行程与价格的回复自动核验是否附带透明边界声明。
-"""
+"""输入、工具结果与输出三个阶段的安全护栏。"""
 
 from __future__ import annotations
 
@@ -167,13 +154,9 @@ class SafetyGuard:
         return result, events
 
     def check_output(
-        self, reply: str, used_tools: bool
+        self, reply: str
     ) -> Tuple[str, List[SafetyEvent]]:
-        """
-        输出后置校验：
-        1. 检查是否意外泄露系统提示词内部关键字；
-        2. 当输出为正式行程方案（较长且包含预算/行程字样）但未写边界免责说明时，自动补充简短透明声明。
-        """
+        """检查内部标记泄露；为较长行程回复补充时效性说明。"""
         events: List[SafetyEvent] = []
         cleaned = (reply or "").strip()
 

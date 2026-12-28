@@ -1,18 +1,105 @@
-# 团队模块对接与扩展指南（Interface Guide）
+# Web 接口与扩展说明
 
-本文档面向本组 **Web 前端同学**、**额外功能（加分项）同学** 和 **API 调用与测试同学**，说明如何在不改动核心引擎的前提下通过 Git 并行协作、零冲突对接。
+当前仓库只保留 Flask Web 入口。浏览器通过 `web_app.py` 的 JSON / SSE 接口调用 `src/agent.py` 中的 `TravelAgent`。模块划分见 [ARCHITECTURE.md](ARCHITECTURE.md)。
 
----
+## 1. HTTP 接口
 
-## 一、给 Web 前端同学：极简调用接口（支持 Gradio / Streamlit / Flask）
-
-核心入口为 `src/agent.py` 中的 `TravelAgent` 类。无论前端选择哪种技术栈，都只需调用 `agent.chat(...)`（无状态）或 `agent.chat_with_session(...)`（有状态）。
-
-### 1. 返回值结构（`resp.to_dict()`）
+### GET `/api/config`
 
 ```json
 {
-  "reply": "## 成都 3日智能出行规划...",
+  "prompt_versions": ["v1", "v2", "v2_5_failed", "v3"],
+  "current_prompt": "v3",
+  "tools": ["get_date_info", "get_weather", "search_places_and_distance", "calculate_budget", "search_travel_tips"],
+  "model": "deepseek-chat",
+  "current_provider": "deepseek",
+  "providers": [
+    {"id": "deepseek", "label": "DeepSeek", "model": "deepseek-chat"},
+    {"id": "qwen", "label": "通义千问", "model": "qwen-plus"}
+  ],
+  "mock_mode": false,
+  "llm_configured": true
+}
+```
+
+`providers` 为当前支持的模型平台，前端据此生成下拉选项。`llm_configured` 在 Mock 模式下为 `true`；真实模式下表示当前平台是否存在可用 Key。配置接口不返回任何密钥。
+
+### POST `/api/chat`
+
+请求：
+
+```json
+{"message": "帮我规划成都3天行程，预算2000元", "session_id": "s_xxx"}
+```
+
+`message` 必填，`session_id` 可选，未传时使用 `web`。成功时返回 `AgentResponse.to_dict()` 并附加 `"ok": true`。消息为空、超长或缺少模型配置时返回 400；运行异常返回 500。
+
+### POST `/api/chat/stream`
+
+请求体与 `/api/chat` 相同。响应是 `text/event-stream`，每帧格式：
+
+```text
+data: {"type": "tool_start", "tool_name": "get_weather", "arguments": {...}, "step": 1}
+
+data: {"type": "tool_end", "tool_name": "get_weather", "status": "success", "summary": "...", "latency_ms": 420}
+
+data: {"type": "result", "data": {...AgentResponse...}}
+```
+
+事件类型：
+
+| type | 含义 |
+| --- | --- |
+| `llm_thinking` | 模型开始新一轮推理 |
+| `tool_start` | 开始执行工具 |
+| `tool_end` | 工具返回，带状态、摘要和耗时 |
+| `llm_force_finalize` | 达到步数上限，正在强制总结 |
+| `done` | 智能体完成，带总耗时 |
+| `result` | 最终 `AgentResponse` |
+| `error` | 一般错误 |
+| `config_error` | 模型配置错误 |
+
+### POST `/api/set_prompt`
+
+```json
+{"prompt_version": "v2"}
+```
+
+只接受 `PROMPT_VERSIONS` 中的版本。切换后会清空全部会话，避免新旧 Prompt 的上下文混在一起。成功返回：
+
+```json
+{"ok": true, "prompt_version": "v2"}
+```
+
+### POST `/api/reset`
+
+```json
+{"session_id": "s_xxx"}
+```
+
+只清空指定会话。
+
+### POST `/api/llm_config`
+
+切换模型平台。请求：
+
+```json
+{"provider": "qwen", "api_key": "sk-xxx"}
+```
+
+`provider` 取 `/api/config` 返回的 `providers[].id`；`api_key` 可省略，省略时使用当前服务进程为该平台保存的密钥。首次切换到某个平台时必须提供密钥。成功返回当前平台和模型：
+
+```json
+{"ok": true, "current_provider": "qwen", "model": "qwen-plus"}
+```
+
+缺少密钥、平台不存在时返回 400。密钥只保存在 `LLMClient` 的进程内字典中，不写入 `.env`、不落盘、不会出现在任何接口响应中。切换到真实平台后 `mock_mode` 会变为 `false`。
+
+## 2. AgentResponse
+
+```json
+{
+  "reply": "## 成都 3 日行程...",
   "tool_calls": [
     {
       "step": 1,
@@ -20,7 +107,8 @@
       "arguments": {"city": "成都", "days": 3},
       "status": "success",
       "result_summary": "成都未来3天实时预报已获取...",
-      "source": "Open-Meteo 实时气象接口（免费免 Key）",
+      "raw_result": {},
+      "source": "Open-Meteo 实时气象接口",
       "latency_ms": 420
     }
   ],
@@ -32,6 +120,8 @@
     "model": "deepseek-chat",
     "total_steps": 2,
     "latency_ms": 3120,
+    "prompt_tokens": 1000,
+    "completion_tokens": 450,
     "total_tokens": 1450,
     "mock_mode": false
   },
@@ -41,122 +131,93 @@
 }
 ```
 
-> **前端展示加分建议**：将 `resp.tool_calls` 渲染为可折叠的「智能体工具调用轨迹」卡片（展示调用了天气/地图/预算工具与数据来源），现场 Demo 非常出彩！
+字段定义在 `src/schemas.py`。
 
-### 2. 三种主流前端框架接入模板
+## 3. 会话与并发
 
-#### 方案 A：Gradio（最省时，15 行代码即可运行）
+- 同一 `session_id` 的请求串行执行，不同会话可以并行。
+- 每个会话保留最近 12 轮（24 条消息）。
+- 被安全护栏拦截的输入不会写入会话历史。
+- 页面每次打开、清空或切换 Prompt 都会生成新的 `session_id`；因此刷新页面后不会继续使用预览中的旧上下文。
+- Prompt 是服务级配置；切换后所有会话都会被清空。
+
+## 4. 扩展方式
+
+以下示例中的 `agent` 指 `web_app.py` 中的全局 `TravelAgent` 实例。要让 Web 服务生效，应在 `agent = TravelAgent()` 之后注册。
+
+### 新增工具
+
 ```python
-import gradio as gr
-from src.agent import TravelAgent
+def convert_currency(amount: float, currency: str) -> dict:
+    return {"status": "success", "amount": amount, "currency": currency}
 
-agent = TravelAgent(prompt_version="v3")
-
-def respond(message, history):
-    resp = agent.chat(user_message=message, history=history)
-    # 可选：把工具调用过程拼在折叠详情里展示
-    if resp.tool_calls:
-        trace = "\n".join(
-            f"- `{t.tool_name}` ({t.source}): {t.result_summary}" for t in resp.tool_calls
-        )
-        return f"<details><summary>🔍 查看本次调用的 {len(resp.tool_calls)} 个工具</summary>\n\n{trace}\n</details>\n\n{resp.reply}"
-    return resp.reply
-
-gr.ChatInterface(fn=respond, title="结合大模型的智能旅行规划助手").launch()
-```
-
-#### 方案 B：Streamlit（适合做侧边栏参数控制 + 工具进度实时刷新）
-```python
-import streamlit as st
-from src.agent import TravelAgent
-
-if "agent" not in st.session_state:
-    st.session_state.agent = TravelAgent(prompt_version="v3")
-if "messages" not in st.session_state:
-    st.session_state.messages = []
-
-user_msg = st.chat_input("输入你的旅行想法，例如：成都3天预算2000元...")
-if user_msg:
-    with st.status("智能体思考与调用工具中...") as status:
-        def on_step(ev):
-            if ev["type"] == "tool_start":
-                status.write(f"正在调用 `{ev['tool_name']}` ...")
-        resp = st.session_state.agent.chat(user_msg, history=st.session_state.messages, on_step=on_step)
-        status.update(label="规划完成", state="complete")
-    st.session_state.messages.append({"role": "user", "content": user_msg})
-    st.session_state.messages.append({"role": "assistant", "content": resp.reply})
-```
-
-#### 方案 C：Flask / FastAPI（前后端分离）
-```python
-from flask import Flask, request, jsonify
-from src.agent import TravelAgent
-
-app = Flask(__name__)
-agent = TravelAgent(prompt_version="v3")
-
-@app.post("/api/chat")
-def api_chat():
-    data = request.get_json(force=True)
-    resp = agent.chat_with_session(
-        user_message=data.get("message", ""),
-        session_id=data.get("session_id", "default"),
-    )
-    return jsonify(resp.to_dict())
-```
-
----
-
-## 二、给额外功能（加分项）同学：3 个零冲突高分扩展位
-
-我们在 `TravelAgent` 和 `ToolRegistry` 里专门预留了 3 个扩展接口，你只需在 `src/` 下新建自己的独立文件（如 `src/rag.py`、`src/reviewer.py`、`src/exporter.py`），**无需修改 `agent.py` 主干代码**即可完成集成：
-
-### 扩展位 1：升级旅游攻略知识库为向量检索 RAG（对应任务书 4.2 加分项）
-继承 `src/tools.py` 中的 `BaseKnowledgeRetriever`：
-```python
-from src.tools import BaseKnowledgeRetriever
-
-class VectorRAGRetriever(BaseKnowledgeRetriever):
-    def retrieve(self, city: str, query: str = "", top_k: int = 5) -> dict:
-        # 接入 Embedding + FAISS / Chroma 检索真实旅游攻略文档
-        return {"status": "success", "city": city, "source": "FAISS 向量攻略库", "tips": [...]}
-
-agent.set_knowledge_retriever(VectorRAGRetriever())
-```
-
-### 扩展位 2：插件式注册更多实用工具（如汇率换算、火车/航班查询、天气穿衣推荐）
-```python
+# 在 web_app.py 中 agent = TravelAgent() 之后执行
 agent.register_tool(
     name="convert_currency",
-    description="将外币金额换算为人民币，适合境外游预算规划",
+    description="把外币金额换算成人民币",
     parameters={
         "type": "object",
         "properties": {
             "amount": {"type": "number"},
-            "currency": {"type": "string", "description": "如 JPY / USD / THB"},
+            "currency": {"type": "string"},
         },
         "required": ["amount", "currency"],
     },
-    handler=my_currency_handler,
+    handler=convert_currency,
 )
 ```
 
-### 扩展位 3：挂载后置钩子实现“多智能体审校（Reviewer Agent）”或“行程导出”
-```python
-def itinerary_reviewer_hook(user_msg, response, history):
-    # 例如调用第二个 Critic LLM 对行程合理性打分，或提取景点坐标放到 response.extra 供前端画地图
-    response.extra["poi_coords"] = [...]
-    return response
+注册后，工具会进入下一轮推理的 `tools` 列表。前端 `static/app.js` 的 `TOOL_LABELS` 中没有的新工具会显示为“扩展工具”，需要中文名称时补一行即可。
 
-agent.add_post_hook(itinerary_reviewer_hook)
+### 替换攻略检索器
+
+```python
+from src.tools import BaseKnowledgeRetriever
+
+class MyRetriever(BaseKnowledgeRetriever):
+    def retrieve(self, city: str, query: str = "", top_k: int = 5) -> dict:
+        return {"status": "success", "city": city, "source": "my-index", "passages": []}
+
+# 在创建 agent 后调用
+agent.set_knowledge_retriever(MyRetriever())
 ```
 
----
+返回值至少包含 `status`、`city`、`source`；建议同时提供 `passages`，供模型在回复中引用。
 
-## 三、给 API 调用与测试同学：模型切换与批量评测
+### 挂载后置处理
 
-1. **切换任意大模型 API**：复制 `.env.example` 为 `.env`，修改 `LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`（内置了 DeepSeek / 通义千问 / 智谱 / Kimi / Ollama 配置参考）。
-2. **严禁泄露 Key**：`.env` 已在 `.gitignore` 中被忽略，提交代码前务必运行 `git status` 确认无 `.env` 和硬编码 Key。
-3. **运行批量测评**：
-   - 将 `tests/questions_sample.json`（目前已内置 12 道典型题）扩充到 **30 题以上**；
-   - 运行 `python tests/eval_prompt_versions.py --versions v1 v2 v3`，自动输出 V1/V2/V3 对比表格与逐题 JSON 日志，直接支撑报告第 7 节（测试与评估）与第 8.5 节（Prompt 迭代）。
+```python
+from src.schemas import AgentResponse
+
+
+def review_hook(user_message: str, response: AgentResponse, history: list) -> AgentResponse:
+    response.extra["reviewed"] = True
+    return response
+
+
+# 在创建 agent 后调用
+agent.add_post_hook(review_hook)
+```
+
+适合做行程二次审校、提取地图点位或生成导出数据。`response.extra` 会原样进入 `/api/chat` 的 JSON 结果。
+
+### 更换模型
+
+页面左下角选择平台并填写 API Key 后点击“切换”即可，不需要重启。默认平台为 DeepSeek，支持 DeepSeek、通义千问、智谱 GLM、Kimi、OpenAI。也可以通过 `.env` 固定启动配置，不需要改代码：
+
+```env
+LLM_PROVIDER=deepseek
+LLM_API_KEY=...
+LLM_BASE_URL=https://api.deepseek.com
+LLM_MODEL=deepseek-chat
+```
+
+`.env` 方式还可以接入其他 OpenAI 兼容服务或本地 Ollama（填写对应的 `LLM_BASE_URL`、`LLM_MODEL` 和 `LLM_API_KEY`）。`--mock` 不读取真实 Key。
+
+## 5. 测试
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+`tests/test_web.py` 覆盖配置、会话、SSE、参数校验、Prompt 切换和模型平台切换；`tests/test_core.py` 覆盖智能体、工具和安全；`tests/test_rag.py` 覆盖检索器。

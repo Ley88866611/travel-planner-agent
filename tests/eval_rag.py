@@ -1,18 +1,4 @@
-"""
-旅游攻略 RAG 检索量化评测脚本。
-
-用法：
-    python tests/eval_rag.py
-    python tests/eval_rag.py --top-k 3 --out tests/rag_eval_results.json
-
-指标：
-1. Top-1 命中率：排序第一的片段 source 是否属于标注的可接受来源；
-2. Top-K 命中率：前 K 条片段中是否至少一条命中；
-3. 引用有效性：返回的 source JSON Pointer 是否都能在 data/city_guides.json 中解析到；
-4. 未收录城市兜底正确率：是否返回 fallback 且不给出虚构片段；
-5. 平均单次检索耗时（毫秒，仅统计检索调用，不含初始化）。
-同时给出旧版 LocalGuideRetriever 在“标准答案为景点”问题上的 Top-1 / Top-K 对比。
-"""
+"""旅游攻略检索评测。用法见 README。"""
 
 from __future__ import annotations
 
@@ -28,7 +14,38 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from src.rag import VectorGuideRetriever  # noqa: E402
-from src.tools import LocalGuideRetriever, _load_city_guides  # noqa: E402
+from src.tools import BaseKnowledgeRetriever, _load_city_guides, _normalize_city_name  # noqa: E402
+
+
+class LocalGuideRetriever(BaseKnowledgeRetriever):
+    """旧版关键词检索器，只用于评测中的基线对照。"""
+
+    def __init__(self) -> None:
+        self._data = _load_city_guides()
+
+    def retrieve(self, city: str, query: str = "", top_k: int = 5) -> Dict[str, Any]:
+        norm_city = _normalize_city_name(city)
+        info = self._data.get("cities", {}).get(norm_city)
+        if not info:
+            return {"status": "fallback", "city": norm_city, "recommended_pois": []}
+        keywords = [w for w in query.replace("，", " ").replace(",", " ").split() if w]
+        scored = []
+        for poi in info.get("pois", []):
+            score = 1
+            text = f"{poi['name']} {poi['category']} {poi['tip']} {poi['area']}"
+            for keyword in keywords:
+                if keyword in text:
+                    score += 3
+            if "雨" in query and poi.get("indoor"):
+                score += 5
+            scored.append((score, poi))
+        scored.sort(key=lambda item: item[0], reverse=True)
+        return {
+            "status": "success",
+            "city": norm_city,
+            "source": f"本地旅游攻略库 data/city_guides.json#{norm_city}",
+            "recommended_pois": [poi for _, poi in scored[:top_k]],
+        }
 
 
 def resolve_pointer(data: Dict[str, Any], source: str) -> Any:

@@ -1,17 +1,8 @@
-"""
-外部工具与确定性计算模块（Tools & Plugin Registry）。
+"""智能体可调用的工具实现与注册表。
 
-核心设计亮点：
-1. 【助教零门槛运行】默认全部工具均可在“无任何额外第三方 API Key”下工作：
-   - get_date_info: 纯本地确定性日历推算，自动预警周一博物馆闭馆。
-   - get_weather: 优先使用免费免 Key 的 Open-Meteo 实时气象接口（配置 AMAP_API_KEY 时支持高德增强）；
-     若断网/接口超时，明确返回 fallback/error 状态并禁止大模型编造天气。
-   - search_places_and_distance: 配置 AMAP_API_KEY 时调用高德 POI；未配置时使用本地精选城市知识库
-     + OpenStreetMap Nominatim 地理编码 + Haversine 球面距离与城市通勤估算。
-   - calculate_budget: 纯本地 Python 精确预算核算器，彻底消除大模型“算错账、超预算”的幻觉。
-   - search_travel_tips: 本地城市攻略与避坑检索（预留 BaseKnowledgeRetriever 抽象接口，
-     额外功能同学可直接替换为向量检索 RAG，无需改动 Agent 主循环！）。
-2. 【插件式扩展】提供 ToolRegistry.register(...)，队友可零冲突注册新工具。
+工具默认不依赖额外 API Key：日期与预算在本地计算，天气和景点使用公开接口或本地资料库，
+攻略检索默认走 src.rag 中的 TF-IDF 检索器。任意外部请求失败时返回明确的 error/fallback
+状态，由上层提示词约束模型如实告知用户。
 """
 
 from __future__ import annotations
@@ -20,13 +11,13 @@ import json
 import math
 import os
 import time
-import urllib.parse
-import urllib.request
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
+
+import requests
 
 
 DATA_PATH = Path(__file__).resolve().parent.parent / "data" / "city_guides.json"
@@ -64,32 +55,16 @@ WMO_WEATHER_MAP: Dict[int, str] = {
 }
 
 
-def _http_get_json(url: str, params: Optional[Dict[str, Any]] = None, timeout: Optional[float] = None) -> Dict[str, Any]:
-    """轻量级 HTTP GET JSON 封装，优先用 requests，未安装时自动回退至标准库 urllib。"""
+def _http_get_json(url: str, params: Optional[Dict[str, Any]] = None, timeout: Optional[float] = None) -> Any:
+    """GET 并解析 JSON；网络错误交给调用方处理。"""
     if os.environ.get("TOOL_OFFLINE_MODE", "false").lower() in ("1", "true", "yes"):
         raise ConnectionError("已启用 TOOL_OFFLINE_MODE，跳过外部网络请求")
 
     eff_timeout = timeout if timeout is not None else float(os.environ.get("TOOL_HTTP_TIMEOUT", "4.0"))
     headers = {"User-Agent": "TravelPlannerAgent/1.0 (AcademicCourseProject)"}
-    try:
-        import requests  # type: ignore
-
-        resp = requests.get(url, params=params, headers=headers, timeout=eff_timeout)
-        resp.raise_for_status()
-        return resp.json()
-    except ImportError:
-        pass
-
-    full_url = url
-    if params:
-        query_str = urllib.parse.urlencode(params)
-        sep = "&" if "?" in url else "?"
-        full_url = f"{url}{sep}{query_str}"
-
-    req = urllib.request.Request(full_url, headers=headers)
-    with urllib.request.urlopen(req, timeout=eff_timeout) as resp:  # noqa: S310
-        raw = resp.read().decode("utf-8")
-        return json.loads(raw)
+    response = requests.get(url, params=params, headers=headers, timeout=eff_timeout)
+    response.raise_for_status()
+    return response.json()
 
 
 def _load_city_guides() -> Dict[str, Any]:
@@ -107,6 +82,16 @@ def _normalize_city_name(city: str) -> str:
     return c
 
 
+def _poi_relevance(poi: Dict[str, Any], preference: str) -> int:
+    """按偏好词与景点文本的匹配程度打分，兼容不分词的连续中文。"""
+    pref = (preference or "").strip().lower()
+    if not pref:
+        return 0
+    text = f"{poi.get('name', '')} {poi.get('category', '')} {poi.get('tip', '')} {poi.get('area', '')}".lower()
+    score = 10 if pref in text else 0
+    return score + sum(1 for ch in set(pref) if ch in text)
+
+
 def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     """使用 Haversine 公式计算两个经纬度坐标间的球面直线距离（公里）。"""
     r = 6371.0
@@ -117,75 +102,17 @@ def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     return round(2 * r * math.atan2(math.sqrt(a), math.sqrt(1 - a)), 2)
 
 
-# ==============================================================================
-# 可插拔知识检索抽象基类（预留给“额外功能/加分项”同学接入向量 RAG）
-# ==============================================================================
 class BaseKnowledgeRetriever(ABC):
-    """
-    旅游攻略知识检索器接口。
-    额外功能同学可继承此类，接入 Embedding + FAISS/Chroma 向量检索，
-    并通过 ToolRegistry.set_retriever(custom_retriever) 无缝替换。
-    """
+    """攻略检索器接口。可继承并接入其他向量库，再通过 ToolRegistry.set_retriever 替换。"""
 
     @abstractmethod
     def retrieve(self, city: str, query: str = "", top_k: int = 5) -> Dict[str, Any]:
-        """返回检索结果字典，需包含 status、source、tips 等字段。"""
+        """返回包含 status、source 与检索内容的字典。"""
 
 
-class LocalGuideRetriever(BaseKnowledgeRetriever):
-    """默认内置的本地结构化攻略检索器（无需向量库与额外 Key）。"""
-
-    def __init__(self) -> None:
-        self._data = _load_city_guides()
-
-    def retrieve(self, city: str, query: str = "", top_k: int = 5) -> Dict[str, Any]:
-        norm_city = _normalize_city_name(city)
-        cities = self._data.get("cities", {})
-        info = cities.get(norm_city)
-        if not info:
-            return {
-                "status": "fallback",
-                "city": norm_city,
-                "source": "data/city_guides.json（未收录该城市）",
-                "message": f"本地精选攻略库暂未收录「{norm_city}」，请结合常识给出通用建议并明确标注为参考信息。",
-                "tips": [],
-            }
-
-        # 简单关键词相关性打分，方便加分项同学对比升级为语义向量检索的效果
-        keywords = [w for w in query.replace("，", " ").replace(",", " ").split() if w]
-        matched_pois = []
-        for poi in info.get("pois", []):
-            score = 1
-            text = f"{poi['name']} {poi['category']} {poi['tip']} {poi['area']}"
-            for kw in keywords:
-                if kw in text:
-                    score += 3
-            if "雨" in query and poi.get("indoor"):
-                score += 5
-            matched_pois.append((score, poi))
-
-        matched_pois.sort(key=lambda x: x[0], reverse=True)
-        top_pois = [p for _, p in matched_pois[:top_k]]
-
-        return {
-            "status": "success",
-            "city": norm_city,
-            "source": f"本地旅游攻略库 data/city_guides.json#{norm_city}",
-            "avg_daily_budget_cny": info.get("avg_daily_budget_cny", {}),
-            "transport_tips": info.get("transport_tips", ""),
-            "food_highlights": info.get("food_highlights", []),
-            "pitfalls": info.get("pitfalls", []),
-            "recommended_pois": top_pois,
-            "disclaimer": self._data.get("metadata", {}).get("disclaimer", ""),
-        }
-
-
-# ==============================================================================
-# 工具定义与插件式注册表
-# ==============================================================================
 @dataclass
 class ToolDefinition:
-    """单个工具的元信息、OpenAI Function Calling Schema 与执行函数。"""
+    """工具的名称、描述、参数 Schema 与执行函数。"""
 
     name: str
     description: str
@@ -204,11 +131,7 @@ class ToolDefinition:
 
 
 class ToolRegistry:
-    """
-    工具注册与调度中心。
-    - 内置 5 个核心出行工具；
-    - 暴露 register() / unregister() / set_retriever() 供额外功能同学自由扩展。
-    """
+    """内置 5 个出行工具，并允许注册新工具或替换攻略检索器。"""
 
     def __init__(self, retriever: Optional[BaseKnowledgeRetriever] = None) -> None:
         self._tools: Dict[str, ToolDefinition] = {}
@@ -216,7 +139,7 @@ class ToolRegistry:
         if retriever is None:
             from src.rag import VectorGuideRetriever
 
-            retriever = VectorGuideRetriever()
+            retriever = VectorGuideRetriever(self._city_data)
         self._retriever: BaseKnowledgeRetriever = retriever
         self._register_builtin_tools()
 
@@ -332,7 +255,7 @@ class ToolRegistry:
             name="search_places_and_distance",
             description=(
                 "查询目标城市的推荐景点/地标（含经纬度、室内外属性、参考票价、周一闭馆标记），"
-                "并可计算任意两个景点或城市之间的实际距离与预估通勤时间。"
+                "并可估算该城市内两个地点之间的距离与通勤时间。"
             ),
             parameters={
                 "type": "object",
@@ -588,7 +511,7 @@ class ToolRegistry:
                 "status": "success",
                 "city": norm_city,
                 "coordinates": {"lat": lat, "lon": lon},
-                "source": "Open-Meteo 实时气象接口（免费免 Key）",
+                "source": "Open-Meteo 实时气象接口",
                 "daily_forecast": daily,
                 "rainy_days": rainy_days,
                 "summary": summary,
@@ -597,7 +520,7 @@ class ToolRegistry:
             return {
                 "status": "fallback",
                 "city": norm_city,
-                "source": "Open-Meteo 实时气象接口（网络不可达，已触发安全降级）",
+                "source": "Open-Meteo 实时气象接口（连接失败）",
                 "error": f"当前网络环境无法访问实时气象接口（{exc}）。严禁编造具体温度，请在回复中明确告知用户实时天气获取失败，并给出通用季节穿衣与雨天备选建议。",
                 "summary": f"当前未能连网获取「{norm_city}」实时天气（已触发防幻觉降级，严禁编造具体温度）。",
             }
@@ -651,21 +574,17 @@ class ToolRegistry:
             except Exception:  # noqa: BLE001
                 pass
 
-        # 回退/主路径：本地丰富结构化 POI 库
+        # 高德不可用或未配置时，使用本地景点库
         if not pois and city_info:
-            raw_pois = list(city_info.get("pois", []))
+            pois = list(city_info.get("pois", []))
+            source = f"本地景点地理库 data/city_guides.json#{norm_city}"
+
+        # 高德与本地结果统一执行筛选和偏好排序
+        if pois:
             if indoor_only:
-                raw_pois = [p for p in raw_pois if p.get("indoor")]
+                pois = [p for p in pois if p.get("indoor")]
             if preference:
-                raw_pois.sort(
-                    key=lambda p: sum(
-                        1
-                        for ch in preference.split()
-                        if ch in f"{p['name']} {p['category']} {p['tip']} {p['area']}"
-                    ),
-                    reverse=True,
-                )
-            pois = raw_pois
+                pois = sorted(pois, key=lambda p: _poi_relevance(p, preference), reverse=True)
 
         # 如果要求计算两个地点间的真实距离与通勤估算
         distance_info: Optional[Dict[str, Any]] = None
@@ -700,7 +619,7 @@ class ToolRegistry:
                 "city": norm_city,
                 "source": "本地景点地理库（未收录该城市）",
                 "pois": [],
-                "message": f"本地精选库未收录「{norm_city}」，也未配置高德 Key，请结合常规旅游知识规划并明确标注票价为估算参考。",
+                "message": f"没有查到「{norm_city}」的景点资料，请结合常规旅游知识规划，并明确标注票价为估算参考。",
             }
 
         return {

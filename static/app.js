@@ -1,508 +1,822 @@
-/* ==========================================================================
-   智能旅行规划助手 - 前端交互逻辑
-   零外部依赖：内置轻量 Markdown 渲染器 + 原生 fetch 读取 SSE 流式进度
-   ========================================================================== */
+/* 行迹 · 前端交互
+   原生 fetch 读取 SSE 事件，内置一个够用的 Markdown 渲染器。 */
 
 (() => {
   "use strict";
 
-  // ------------------------------------------------------------------
-  // 状态
-  // ------------------------------------------------------------------
-  const state = {
-    sessionId: "web_session",
-    promptVersion: "v3",
-    streaming: false,
-    config: null,
-  };
-
-  // 工具中文别名（用于更友好的轨迹展示）
   const TOOL_LABELS = {
-    get_date_info: "日历推算",
-    get_weather: "实时天气",
-    search_places_and_distance: "景点与距离",
-    calculate_budget: "预算核算",
-    search_travel_tips: "攻略检索",
+    get_date_info: "核对日期",
+    get_weather: "查询天气",
+    search_places_and_distance: "查询景点",
+    calculate_budget: "核算预算",
+    search_travel_tips: "检索攻略",
   };
 
-  // 精选城市攻略推荐（均覆盖本地景点库，点击触发智能体实时规划）
+  const SAFETY_LABELS = {
+    prompt_injection: "提示词注入",
+    unsafe_request: "危险请求",
+    out_of_scope: "超出范围",
+    empty_input: "空输入",
+    tool_fallback: "工具降级",
+    leakage_guard: "输出过滤",
+    disclaimer: "边界说明",
+  };
+
+  const SAFETY_ACTIONS = {
+    blocked: "已拦截",
+    annotated: "已标注",
+    warned: "已提醒",
+  };
+
+  const STATUS_LABELS = {
+    success: "完成",
+    fallback: "降级",
+    error: "失败",
+  };
+
   const CITY_GUIDES = [
-    { emoji: "🏖️", city: "青岛", days: "5天4夜", desc: "碧海蓝天 · 红瓦绿树", q: "帮我规划青岛5天4夜旅游行程，预算3000元，喜欢海边、海鲜和啤酒文化。" },
-    { emoji: "🏯", city: "北京", days: "7天6夜", desc: "故宫长城 · 皇城根下", q: "帮我规划北京7天6夜旅游行程，预算5000元，想去故宫、长城和胡同。" },
-    { emoji: "🐼", city: "成都", days: "3天2夜", desc: "大熊猫与慢生活", q: "帮我规划成都3天2夜旅游行程，预算2000元，喜欢大熊猫和地道美食。" },
-    { emoji: "🏛️", city: "西安", days: "4天3夜", desc: "十三朝古都 · 兵马俑", q: "帮我规划西安4天3夜旅游行程，预算2500元，想去兵马俑和陕西历史博物馆。" },
-    { emoji: "🌊", city: "三亚", days: "5天4夜", desc: "阳光沙滩 · 海岛度假", q: "帮我规划三亚5天4夜旅游行程，预算6000元，喜欢海岛和度假。" },
-    { emoji: "🌺", city: "厦门", days: "4天3夜", desc: "鼓浪屿 · 文艺海风", q: "帮我规划厦门4天3夜旅游行程，预算2500元，喜欢鼓浪屿和海边。" },
-    { emoji: "🌃", city: "重庆", days: "3天2夜", desc: "8D魔幻 · 火锅夜景", q: "帮我规划重庆3天2夜旅游行程，预算1800元，喜欢火锅和夜景。" },
-    { emoji: "🍵", city: "杭州", days: "3天2夜", desc: "西湖烟雨 · 人文慢游", q: "帮我规划杭州3天2夜旅游行程，预算2000元，喜欢西湖和人文景观。" },
+    { city: "青岛", days: "5天4夜", desc: "海湾、老城与啤酒", q: "帮我规划青岛5天4夜旅游行程，预算3000元，喜欢海边、海鲜和啤酒文化。" },
+    { city: "北京", days: "7天6夜", desc: "故宫、长城与胡同", q: "帮我规划北京7天6夜旅游行程，预算5000元，想去故宫、长城和胡同。" },
+    { city: "成都", days: "3天2夜", desc: "大熊猫与慢生活", q: "帮我规划成都3天2夜旅游行程，预算2000元，喜欢大熊猫和地道美食。" },
+    { city: "西安", days: "4天3夜", desc: "兵马俑与古城墙", q: "帮我规划西安4天3夜旅游行程，预算2500元，想去兵马俑和陕西历史博物馆。" },
+    { city: "三亚", days: "5天4夜", desc: "海岛与热带雨林", q: "帮我规划三亚5天4夜旅游行程，预算6000元，喜欢海岛和度假。" },
+    { city: "厦门", days: "4天3夜", desc: "鼓浪屿与环岛路", q: "帮我规划厦门4天3夜旅游行程，预算2500元，喜欢鼓浪屿和海边。" },
+    { city: "重庆", days: "3天2夜", desc: "火锅、轻轨与夜景", q: "帮我规划重庆3天2夜旅游行程，预算1800元，喜欢火锅和夜景。" },
+    { city: "杭州", days: "3天2夜", desc: "西湖与人文", q: "帮我规划杭州3天2夜旅游行程，预算2000元，喜欢西湖和人文景观。" },
+    { city: "大理", days: "4天3夜", desc: "洱海、古城与苍山", q: "帮我规划大理4天3夜旅游行程，预算2800元，喜欢洱海和慢节奏旅行。" },
+    { city: "广州", days: "3天2夜", desc: "早茶与岭南街巷", q: "帮我规划广州3天2夜旅游行程，预算2200元，想体验早茶和岭南文化。" },
   ];
 
-  const $ = (sel) => document.querySelector(sel);
+  const state = {
+    sessionId: createSessionId(),
+    promptVersion: "v3",
+    streaming: false,
+  };
+
+  const planningPending = new WeakMap();
+  const $ = (selector) => document.querySelector(selector);
+
+  const welcomeEl = $("#welcome");
   const messagesEl = $("#messages");
+  const conversationEl = $("#conversation");
   const inputEl = $("#input");
+  const composerEl = $("#composer");
   const sendBtn = $("#send-btn");
   const promptSelect = $("#prompt-select");
+  const providerSelect = $("#provider-select");
+  const keyInput = $("#llm-key-input");
+  const llmApplyBtn = $("#llm-apply-btn");
   const clearBtn = $("#clear-btn");
   const themeToggle = $("#theme-toggle");
+  const destinationList = $("#destination-list");
+  const sidebar = $("#sidebar");
+  const scrim = $("#scrim");
+  const sidebarOpenBtn = $("#sidebar-open");
+  const sidebarCloseBtn = $("#sidebar-close");
+  const toastEl = $("#toast");
 
-  // ------------------------------------------------------------------
-  // Markdown 渲染（覆盖 LLM 输出的标题/列表/表格/引用/代码/加粗等）
-  // ------------------------------------------------------------------
-  function escapeHtml(s) {
-    return String(s)
-      .replace(/&/g, "&amp;").replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  let toastTimer = 0;
+
+  function createSessionId() {
+    const random = window.crypto && window.crypto.randomUUID
+      ? window.crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+    return `s_${random}`;
   }
 
+  function toast(message) {
+    toastEl.textContent = message;
+    toastEl.classList.add("is-visible");
+    window.clearTimeout(toastTimer);
+    toastTimer = window.setTimeout(() => toastEl.classList.remove("is-visible"), 3200);
+  }
+
+  function scrollToBottom() {
+    conversationEl.scrollTop = conversationEl.scrollHeight;
+  }
+
+  function escapeHtml(value) {
+    return String(value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function formatDuration(milliseconds) {
+    const value = Number(milliseconds) || 0;
+    return value >= 1000 ? `${(value / 1000).toFixed(1)} s` : `${value} ms`;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Markdown
+  // ---------------------------------------------------------------------------
+
   function inlineMd(text) {
-    let s = escapeHtml(text);
+    let html = escapeHtml(text);
     const codeSpans = [];
-    s = s.replace(/`([^`]+)`/g, (m, c) => {
-      codeSpans.push(`<code>${c}</code>`);
-      return "\u0000C" + (codeSpans.length - 1) + "\u0000";
+    html = html.replace(/`([^`]+)`/g, (_, code) => {
+      codeSpans.push(`<code>${code}</code>`);
+      return `\u0000C${codeSpans.length - 1}\u0000`;
     });
-    // 链接 [text](url)
-    s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) => {
-      const safe = /^(https?:\/\/|mailto:|#|\/)/i.test(u) ? u : "#";
-      return `<a href="${safe}" target="_blank" rel="noopener noreferrer">${t}</a>`;
+    html = html.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, url) => {
+      const safeUrl = /^(https?:\/\/|mailto:|#|\/)/i.test(url) ? url : "#";
+      return `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${label}</a>`;
     });
-    s = s.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-    s = s.replace(/~~([^~]+)~~/g, "<del>$1</del>");
-    s = s.replace(/\u0000C(\d+)\u0000/g, (m, i) => codeSpans[+i]);
-    return s;
+    html = html.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    html = html.replace(/~~([^~]+)~~/g, "<del>$1</del>");
+    return html.replace(/\u0000C(\d+)\u0000/g, (_, index) => codeSpans[Number(index)]);
   }
 
   function renderTable(lines) {
-    const parseRow = (l) =>
-      l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+    const parseRow = (line) => line.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((cell) => cell.trim());
     const header = parseRow(lines[0]);
     const rows = lines.slice(2).map(parseRow);
     let html = '<div class="table-wrap"><table><thead><tr>';
-    header.forEach((c) => (html += `<th>${inlineMd(c)}</th>`));
+    header.forEach((cell) => {
+      html += `<th>${inlineMd(cell)}</th>`;
+    });
     html += "</tr></thead><tbody>";
-    rows.forEach((r) => {
+    rows.forEach((row) => {
       html += "<tr>";
-      r.forEach((c) => (html += `<td>${inlineMd(c)}</td>`));
+      row.forEach((cell) => {
+        html += `<td>${inlineMd(cell)}</td>`;
+      });
       html += "</tr>";
     });
-    html += "</tbody></table></div>";
-    return html;
+    return `${html}</tbody></table></div>`;
   }
 
-  function renderMarkdown(md) {
-    const lines = String(md).replace(/\r\n?/g, "\n").split("\n");
+  function renderMarkdown(markdown) {
+    const lines = String(markdown || "").replace(/\r\n?/g, "\n").split("\n");
     let html = "";
-    let i = 0;
-    let inList = null; // "ul" | "ol"
+    let index = 0;
+    let listTag = null;
     let inQuote = false;
 
-    const closeList = () => { if (inList) { html += `</${inList}>`; inList = null; } };
-    const closeQuote = () => { if (inQuote) { html += "</blockquote>"; inQuote = false; } };
+    const closeList = () => {
+      if (listTag) {
+        html += `</${listTag}>`;
+        listTag = null;
+      }
+    };
+    const closeQuote = () => {
+      if (inQuote) {
+        html += "</blockquote>";
+        inQuote = false;
+      }
+    };
 
-    while (i < lines.length) {
-      const line = lines[i];
+    while (index < lines.length) {
+      const line = lines[index];
       const trimmed = line.trim();
 
-      // 代码块
       if (/^```/.test(trimmed)) {
-        closeList(); closeQuote();
-        i++;
-        const buf = [];
-        while (i < lines.length && !/^```/.test(lines[i].trim())) { buf.push(lines[i]); i++; }
-        i++; // 跳过结尾 ```
-        html += `<pre><code>${escapeHtml(buf.join("\n"))}</code></pre>`;
+        closeList();
+        closeQuote();
+        index += 1;
+        const buffer = [];
+        while (index < lines.length && !/^```/.test(lines[index].trim())) {
+          buffer.push(lines[index]);
+          index += 1;
+        }
+        index += 1;
+        html += `<pre><code>${escapeHtml(buffer.join("\n"))}</code></pre>`;
         continue;
       }
 
-      // 空行：结束列表 / 引用
-      if (!trimmed) { closeList(); closeQuote(); i++; continue; }
-
-      // 表格（当前行是表头且下一行是分隔线）
-      if (/^\|.*\|$/.test(trimmed) && i + 1 < lines.length && /^\|[\s:|-]+\|$/.test(lines[i + 1].trim())) {
-        closeList(); closeQuote();
-        const tbl = [];
-        while (i < lines.length && /^\|.*\|$/.test(lines[i].trim())) { tbl.push(lines[i]); i++; }
-        html += renderTable(tbl);
+      if (!trimmed) {
+        closeList();
+        closeQuote();
+        index += 1;
         continue;
       }
 
-      // 引用
+      if (/^\|.*\|$/.test(trimmed) && index + 1 < lines.length && /^\|[\s:|-]+\|$/.test(lines[index + 1].trim())) {
+        closeList();
+        closeQuote();
+        const tableLines = [];
+        while (index < lines.length && /^\|.*\|$/.test(lines[index].trim())) {
+          tableLines.push(lines[index]);
+          index += 1;
+        }
+        html += renderTable(tableLines);
+        continue;
+      }
+
       if (/^\s*>\s?/.test(line)) {
         closeList();
-        if (!inQuote) { html += "<blockquote>"; inQuote = true; }
+        if (!inQuote) {
+          html += "<blockquote>";
+          inQuote = true;
+        }
         html += `<p>${inlineMd(line.replace(/^\s*>\s?/, ""))}</p>`;
-        i++; continue;
+        index += 1;
+        continue;
       }
       closeQuote();
 
-      // 标题
-      const h = line.match(/^(#{1,6})\s+(.*)$/);
-      if (h) { closeList(); const lvl = h[1].length; html += `<h${lvl}>${inlineMd(h[2])}</h${lvl}>`; i++; continue; }
-
-      // 分隔线
-      if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) { closeList(); html += "<hr>"; i++; continue; }
-
-      // 无序列表
-      const ul = line.match(/^\s*[-*+]\s+(.*)$/);
-      if (ul) {
-        if (inList !== "ul") { closeList(); html += "<ul>"; inList = "ul"; }
-        html += `<li>${inlineMd(ul[1])}</li>`; i++; continue;
+      const heading = line.match(/^(#{1,6})\s+(.*)$/);
+      if (heading) {
+        closeList();
+        const level = heading[1].length;
+        html += `<h${level}>${inlineMd(heading[2])}</h${level}>`;
+        index += 1;
+        continue;
       }
 
-      // 有序列表
-      const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
-      if (ol) {
-        if (inList !== "ol") { closeList(); html += "<ol>"; inList = "ol"; }
-        html += `<li>${inlineMd(ol[1])}</li>`; i++; continue;
+      if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+        closeList();
+        html += "<hr>";
+        index += 1;
+        continue;
       }
 
-      // 普通段落
+      const unordered = line.match(/^\s*[-*+]\s+(.*)$/);
+      if (unordered) {
+        if (listTag !== "ul") {
+          closeList();
+          html += "<ul>";
+          listTag = "ul";
+        }
+        html += `<li>${inlineMd(unordered[1])}</li>`;
+        index += 1;
+        continue;
+      }
+
+      const ordered = line.match(/^\s*\d+[.)]\s+(.*)$/);
+      if (ordered) {
+        if (listTag !== "ol") {
+          closeList();
+          html += "<ol>";
+          listTag = "ol";
+        }
+        html += `<li>${inlineMd(ordered[1])}</li>`;
+        index += 1;
+        continue;
+      }
+
       closeList();
       html += `<p>${inlineMd(line)}</p>`;
-      i++;
+      index += 1;
     }
 
-    closeList(); closeQuote();
+    closeList();
+    closeQuote();
     return html;
   }
 
-  // ------------------------------------------------------------------
-  // DOM 工具
-  // ------------------------------------------------------------------
-  function scrollToBottom() { messagesEl.scrollTop = messagesEl.scrollHeight; }
+  // ---------------------------------------------------------------------------
+  // 消息与过程
+  // ---------------------------------------------------------------------------
 
-  function appendMessage(role, html, extraClass = "") {
+  function hideWelcome() {
+    welcomeEl.hidden = true;
+  }
+
+  function showWelcome() {
+    welcomeEl.hidden = false;
+    messagesEl.replaceChildren();
+    conversationEl.scrollTop = 0;
+  }
+
+  function addUserMessage(text) {
+    const message = document.createElement("div");
+    message.className = "message user";
+    const body = document.createElement("div");
+    body.className = "user-text";
+    body.textContent = text;
+    message.appendChild(body);
+    messagesEl.appendChild(message);
+    scrollToBottom();
+  }
+
+  function appendPlanning() {
     const wrap = document.createElement("div");
-    wrap.className = `msg ${role}`;
-    wrap.innerHTML = `<div class="msg-role">${role === "user" ? "你" : "🧭 旅行助手"}</div><div class="bubble ${extraClass}">${html}</div>`;
+    wrap.className = "planning";
+    wrap.innerHTML =
+      '<div class="planning-title"><span class="spinner"></span><span class="planning-title-text">正在准备</span></div>' +
+      '<ol class="planning-steps"></ol>';
+    planningPending.set(wrap, []);
     messagesEl.appendChild(wrap);
     scrollToBottom();
     return wrap;
   }
 
-  function appendWorking() {
-    const wrap = document.createElement("div");
-    wrap.className = "working";
-    wrap.innerHTML = `
-      <div class="working-card">
-        <div class="working-title"><span class="spinner"></span><span class="working-text">智能体正在规划，请稍候…</span></div>
-        <div class="working-steps"></div>
-      </div>`;
-    messagesEl.appendChild(wrap);
+  function setPlanningTitle(wrap, text) {
+    const title = wrap.querySelector(".planning-title-text");
+    if (title) title.textContent = text;
+  }
+
+  function addPlanningStep(wrap, toolName, label) {
+    const list = wrap.querySelector(".planning-steps");
+    const item = document.createElement("li");
+    item.className = "planning-step";
+    item.innerHTML = `<span class="tool-label">${escapeHtml(label)}</span> · 正在处理`;
+    list.appendChild(item);
+    planningPending.get(wrap).push({ name: toolName, el: item });
     scrollToBottom();
-    return wrap;
   }
 
-  function setWorkingTitle(wrap, text) {
-    wrap.querySelector(".working-text").textContent = text;
+  function finishPlanningStep(wrap, toolName, label, status, latency, summary) {
+    const pending = planningPending.get(wrap);
+    const position = pending.findIndex((entry) => entry.name === toolName);
+    let item = null;
+
+    if (position >= 0) {
+      item = pending.splice(position, 1)[0].el;
+    } else {
+      const list = wrap.querySelector(".planning-steps");
+      item = document.createElement("li");
+      list.appendChild(item);
+    }
+
+    item.className = "planning-step is-done";
+    const statusLabel = STATUS_LABELS[status] || "完成";
+    item.innerHTML = `<span class="tool-label">${escapeHtml(label)}</span> · ${escapeHtml(statusLabel)} · ${escapeHtml(formatDuration(latency))}`;
+    if (summary) item.title = summary;
   }
 
-  function addWorkingStep(wrap, html, done = false) {
-    const steps = wrap.querySelector(".working-steps");
-    const div = document.createElement("div");
-    div.className = "working-step" + (done ? " done" : "");
-    div.innerHTML = `<span class="dot"></span><span>${html}</span>`;
-    steps.appendChild(div);
-    scrollToBottom();
-    return div;
-  }
-
-  // 实时进度事件 -> 工作卡片
-  function handleStepEvent(wrap, ev) {
-    switch (ev.type) {
+  function handleStepEvent(wrap, event) {
+    switch (event.type) {
       case "llm_thinking":
-        setWorkingTitle(wrap, `第 ${ev.step} 步：智能体正在分析需求与规划工具调度…`);
+        setPlanningTitle(wrap, `正在分析需求 · 第 ${event.step || 1} 步`);
         break;
       case "tool_start": {
-        const label = TOOL_LABELS[ev.tool_name] || ev.tool_name;
-        const args = JSON.stringify(ev.arguments || {}, null, 0);
-        addWorkingStep(wrap, `正在调用 <span class="step-tool">${ev.tool_name}</span>${args ? ` ${escapeHtml(args)}` : ""}`, false);
-        setWorkingTitle(wrap, `正在${label}…`);
+        const label = TOOL_LABELS[event.tool_name] || "工具调用";
+        addPlanningStep(wrap, event.tool_name, label);
+        setPlanningTitle(wrap, `正在${label}`);
         break;
       }
       case "tool_end": {
-        const label = TOOL_LABELS[ev.tool_name] || ev.tool_name;
-        addWorkingStep(wrap, `<span class="step-tool">${ev.tool_name}</span> ${label}完成 · ${ev.latency_ms}ms · ${escapeHtml(ev.summary || "")}`, true);
+        const label = TOOL_LABELS[event.tool_name] || "工具调用";
+        finishPlanningStep(wrap, event.tool_name, label, event.status, event.latency_ms, event.summary);
         break;
       }
       case "llm_force_finalize":
-        setWorkingTitle(wrap, "已获取全部工具信息，正在整理最终方案…");
+        setPlanningTitle(wrap, "正在整理最终方案");
         break;
       case "done":
-        setWorkingTitle(wrap, "生成完成，正在渲染回复…");
+        setPlanningTitle(wrap, "已生成回复");
+        break;
+      default:
         break;
     }
   }
 
-  // 构建最终回复气泡（含可折叠工具轨迹 + 安全徽章 + 统计）
-  function renderResult(wrap, data) {
-    const reply = data.reply || "";
-    const blocked = !!data.blocked;
-    const toolCalls = data.tool_calls || [];
-    const safety = data.safety_events || [];
-    const meta = data.metadata || {};
-
-    let html = renderMarkdown(reply);
-
-    // 安全徽章
-    if (safety.length) {
-      html += '<div class="safety-badges">' + safety.map((s) => {
-        const label = { blocked: "🛡️ 已拦截", annotated: "ℹ️ 已标注", warned: "⚠️ 已提醒" }[s.action] || s.action;
-        return `<span class="safety-badge ${s.action}">${label} · ${escapeHtml(s.event_type)}</span>`;
-      }).join("") + "</div>";
-    }
-
-    // 工具调用轨迹（可折叠）
-    if (toolCalls.length) {
-      const toolsHtml = toolCalls.map((t) => {
-        const label = TOOL_LABELS[t.tool_name] || t.tool_name;
-        const args = t.arguments && Object.keys(t.arguments).length
-          ? `<pre class="args">${escapeHtml(JSON.stringify(t.arguments, null, 2))}</pre>` : "";
-        return `
-          <div class="trace-tool">
-            <div class="trace-tool-head">
-              <span class="status-pill ${t.status}">${t.status === "success" ? "✓" : t.status === "fallback" ? "⚠" : "✕"}</span>
-              <span class="tool-name">${t.tool_name}</span>
-              <span class="meta">${label} · ${t.latency_ms}ms</span>
-            </div>
-            ${t.source ? `<div class="source">数据来源：${escapeHtml(t.source)}</div>` : ""}
-            ${t.result_summary ? `<div class="summary">${escapeHtml(t.result_summary)}</div>` : ""}
-            ${args}
-          </div>`;
-      }).join("");
-
-      const steps = meta.total_steps || 0;
-      html += `
-        <details class="trace">
-          <summary>🔍 查看智能体运行轨迹（${toolCalls.length} 次工具调用 · ${steps} 步 · ${meta.latency_ms || 0}ms）</summary>
-          <div class="trace-body">
-            ${toolsHtml}
-            <div class="trace-meta">
-              <b>模型</b> ${escapeHtml(meta.model || "—")} ·
-              <b>Prompt</b> ${escapeHtml(meta.prompt_version || "—")} ·
-              <b>Tokens</b> ${meta.total_tokens || 0}
-            </div>
-          </div>
-        </details>`;
-    }
-
-    wrap.remove();
-    appendMessage("assistant", html, blocked ? "blocked" : "");
+  function buildSafetyHtml(events) {
+    if (!Array.isArray(events) || !events.length) return "";
+    return `<div class="answer-foot">${events.map((event) => {
+      const action = SAFETY_ACTIONS[event.action] || event.action || "提示";
+      const label = SAFETY_LABELS[event.event_type] || event.event_type || "安全事件";
+      const reason = event.reason ? ` title="${escapeHtml(event.reason)}"` : "";
+      return `<span class="caution ${escapeHtml(event.action || "")}"${reason}>${escapeHtml(action)} · ${escapeHtml(label)}</span>`;
+    }).join("")}</div>`;
   }
 
-  function showError(wrap, message, isConfig = false) {
-    wrap.remove();
-    if (isConfig) {
-      appendMessage("assistant", `<p>⚠️ <strong>未配置大模型 API Key</strong></p><p>${escapeHtml(message)}</p><p>可先用 <code>python web_app.py --mock</code> 体验本地 Mock 模式（仍会调用真实工具与安全护栏）。</p>`);
-    } else {
-      appendMessage("assistant", `<p>⚠️ <strong>运行异常</strong></p><p>${escapeHtml(message)}</p>`);
+  function buildTraceHtml(toolCalls, metadata) {
+    if (!toolCalls.length) return "";
+
+    const traceItems = toolCalls.map((tool) => {
+      const status = ["success", "fallback", "error"].includes(tool.status) ? tool.status : "error";
+      const statusLabel = STATUS_LABELS[status];
+      const label = TOOL_LABELS[tool.tool_name] || "工具调用";
+      const hasArguments = tool.arguments && typeof tool.arguments === "object" && Object.keys(tool.arguments).length;
+      const argumentsHtml = hasArguments
+        ? `<details class="trace-args"><summary>调用参数</summary><pre>${escapeHtml(JSON.stringify(tool.arguments, null, 2))}</pre></details>`
+        : "";
+      const sourceHtml = tool.source ? `<p class="trace-source">来源：${escapeHtml(tool.source)}</p>` : "";
+      const summaryHtml = tool.result_summary ? `<p class="trace-summary">${escapeHtml(tool.result_summary)}</p>` : "";
+
+      return `<div class="trace-item">
+        <div class="trace-item-head">
+          <span class="trace-status ${escapeHtml(status)}" title="${escapeHtml(statusLabel)}"></span>
+          <span class="trace-tool-label">${escapeHtml(label)}</span>
+          <span class="trace-tool-name">${escapeHtml(tool.tool_name || "")}</span>
+          <span class="trace-latency">${escapeHtml(formatDuration(tool.latency_ms))}</span>
+        </div>
+        ${summaryHtml}
+        ${sourceHtml}
+        ${argumentsHtml}
+      </div>`;
+    }).join("");
+
+    const steps = Number(metadata.total_steps) || 0;
+    const latency = formatDuration(metadata.latency_ms);
+    return `<details class="trace">
+      <summary>
+        <span class="trace-summary-main">工具与依据</span>
+        <span class="trace-summary-meta">${toolCalls.length} 次调用 · ${steps} 步 · ${escapeHtml(latency)}</span>
+      </summary>
+      <div class="trace-body">
+        ${traceItems}
+        <div class="trace-meta">模型 ${escapeHtml(metadata.model || "—")} · Prompt ${escapeHtml(metadata.prompt_version || "—")} · Tokens ${Number(metadata.total_tokens) || 0}</div>
+      </div>
+    </details>`;
+  }
+
+  function addAssistantResult(data) {
+    const message = document.createElement("div");
+    message.className = "message assistant";
+
+    const metadata = data.metadata && typeof data.metadata === "object" ? data.metadata : {};
+    const toolCalls = Array.isArray(data.tool_calls) ? data.tool_calls : [];
+    const answer = document.createElement("article");
+    answer.className = `answer${data.blocked ? " is-blocked" : ""}`;
+    answer.innerHTML =
+      `<div class="answer-head"><svg class="brand-mark" aria-hidden="true"><use href="#icon-compass"></use></svg><strong>行迹</strong></div>` +
+      `<div class="answer-body">${renderMarkdown(data.reply || "")}</div>` +
+      buildSafetyHtml(data.safety_events) +
+      buildTraceHtml(toolCalls, metadata);
+
+    message.appendChild(answer);
+    messagesEl.appendChild(message);
+    scrollToBottom();
+  }
+
+  function addNotice(title, detail, isConfig = false) {
+    const message = document.createElement("div");
+    message.className = "message assistant";
+    const answer = document.createElement("article");
+    answer.className = `answer notice${isConfig ? " is-config" : ""}`;
+    answer.innerHTML =
+      `<p class="notice-title">${escapeHtml(title)}</p>` +
+      `<p>${escapeHtml(detail || "请求没有完成，请稍后再试。")}</p>`;
+    message.appendChild(answer);
+    messagesEl.appendChild(message);
+    scrollToBottom();
+  }
+
+  // ---------------------------------------------------------------------------
+  // SSE 与发送
+  // ---------------------------------------------------------------------------
+
+  async function readEventStream(response, onEvent) {
+    if (!response.body) {
+      throw new Error("当前浏览器不支持流式响应");
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      let boundary = buffer.indexOf("\n\n");
+      while (boundary !== -1) {
+        const rawEvent = buffer.slice(0, boundary);
+        buffer = buffer.slice(boundary + 2);
+        rawEvent.split("\n").forEach((line) => {
+          if (!line.startsWith("data:")) return;
+          const payload = line.slice(5).trim();
+          if (!payload) return;
+          try {
+            onEvent(JSON.parse(payload));
+          } catch (error) {
+            // 单帧解析失败不影响后续事件。
+          }
+        });
+        boundary = buffer.indexOf("\n\n");
+      }
     }
   }
 
-  // ------------------------------------------------------------------
-  // 发送消息（SSE 流式）
-  // ------------------------------------------------------------------
-  async function sendMessage(text) {
-    if (state.streaming) return;
-    const message = (text || "").trim();
+  async function sendMessage(rawText) {
+    if (state.streaming) {
+      toast("当前回复还在生成，请稍等");
+      return;
+    }
+
+    const message = String(rawText || "").trim();
     if (!message) return;
 
     state.streaming = true;
     sendBtn.disabled = true;
+    welcomeEl.hidden = true;
+    addUserMessage(message);
+    const planning = appendPlanning();
 
-    appendMessage("user", escapeHtml(message));
-    const wrap = appendWorking();
-
-    let resultData = null;
-    let errMsg = null;
+    let result = null;
+    let errorMessage = "";
     let isConfigError = false;
 
     try {
-      const resp = await fetch("/api/chat/stream", {
+      const response = await fetch("/api/chat/stream", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          message,
-          session_id: state.sessionId,
-          prompt_version: state.promptVersion,
-        }),
+        body: JSON.stringify({ message, session_id: state.sessionId }),
       });
 
-      if (!resp.ok || !resp.body) {
-        throw new Error(`请求失败（HTTP ${resp.status}）`);
-      }
-
-      const reader = resp.body.getReader();
-      const decoder = new TextDecoder("utf-8");
-      let buffer = "";
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        let idx;
-        while ((idx = buffer.indexOf("\n\n")) !== -1) {
-          const raw = buffer.slice(0, idx);
-          buffer = buffer.slice(idx + 2);
-          const line = raw.trim();
-          if (!line.startsWith("data:")) continue;
-          const payload = line.slice(5).trim();
-          if (!payload) continue;
-
-          let ev;
-          try { ev = JSON.parse(payload); } catch (e) { continue; }
-
-          if (ev.type === "result") {
-            resultData = ev.data;
-          } else if (ev.type === "config_error") {
-            isConfigError = true; errMsg = ev.message;
-          } else if (ev.type === "error") {
-            errMsg = ev.message;
-          } else {
-            handleStepEvent(wrap, ev);
-          }
+      if (!response.ok) {
+        let detail = "";
+        try {
+          const payload = await response.json();
+          detail = payload.error || payload.config_error || payload.message || "";
+        } catch (error) {
+          // 响应体不是 JSON 时只显示状态码。
         }
+        throw new Error(detail || `请求失败（HTTP ${response.status}）`);
       }
-    } catch (err) {
-      errMsg = String(err && err.message ? err.message : err);
+
+      await readEventStream(response, (event) => {
+        if (event.type === "result") {
+          result = event.data;
+        } else if (event.type === "config_error") {
+          isConfigError = true;
+          errorMessage = event.message || "";
+        } else if (event.type === "error") {
+          errorMessage = event.message || "请求没有完成";
+        } else {
+          handleStepEvent(planning, event);
+        }
+      });
+    } catch (error) {
+      errorMessage = error && error.message ? error.message : String(error);
     } finally {
+      planning.remove();
       state.streaming = false;
       sendBtn.disabled = false;
     }
 
-    if (resultData) {
-      renderResult(wrap, resultData);
-    } else if (errMsg) {
-      showError(wrap, errMsg, isConfigError);
+    if (result) {
+      addAssistantResult(result);
+    } else if (errorMessage) {
+      addNotice(isConfigError ? "模型尚未配置" : "请求未完成", errorMessage, isConfigError);
     } else {
-      showError(wrap, "未收到有效回复，请重试。");
+      addNotice("请求未完成", "没有收到有效回复，请重试。");
+    }
+
+    if (window.matchMedia("(pointer: fine)").matches) {
+      inputEl.focus({ preventScroll: true });
     }
   }
 
-  // ------------------------------------------------------------------
-  // 配置加载
-  // ------------------------------------------------------------------
+  // ---------------------------------------------------------------------------
+  // 配置、目的地与状态
+  // ---------------------------------------------------------------------------
+
+  function promptLabel(version) {
+    return ({
+      v1: "V1 · 基础",
+      v2: "V2 · 结构化",
+      v2_5_failed: "V2.5 · 失败留痕",
+      v3: "V3 · 正式版",
+    })[version] || version;
+  }
+
+  function renderDestinations() {
+    destinationList.innerHTML = CITY_GUIDES.map((guide, index) => `
+      <button class="destination-item" type="button" data-q="${escapeHtml(guide.q)}" title="规划${escapeHtml(guide.city)}行程">
+        <span class="destination-index">${String(index + 1).padStart(2, "0")}</span>
+        <span class="destination-copy">
+          <span class="destination-name">${escapeHtml(guide.city)}</span>
+          <span class="destination-desc">${escapeHtml(guide.desc)}</span>
+        </span>
+        <span class="destination-days">${escapeHtml(guide.days)}</span>
+      </button>`).join("");
+  }
+
+  function renderSettings(config) {
+    const toolCount = $("#tool-count");
+    const toolList = $("#tool-list");
+    const tools = config && Array.isArray(config.tools) ? config.tools : [];
+    toolCount.textContent = String(tools.length);
+    toolList.innerHTML = tools.map((tool) => {
+      const label = TOOL_LABELS[tool] || "扩展工具";
+      return `<li><span>${escapeHtml(label)}</span><code>${escapeHtml(tool)}</code></li>`;
+    }).join("");
+
+    const providers = config && Array.isArray(config.providers) && config.providers.length
+      ? config.providers
+      : [{ id: "deepseek", label: "DeepSeek" }];
+    providerSelect.replaceChildren(...providers.map((provider) => {
+      const option = document.createElement("option");
+      option.value = provider.id;
+      option.textContent = provider.label;
+      if (provider.model) option.title = `${provider.label} · ${provider.model}`;
+      return option;
+    }));
+    const current = (config && config.current_provider) || providers[0].id;
+    providerSelect.value = providers.some((provider) => provider.id === current) ? current : providers[0].id;
+  }
+
   async function loadConfig() {
+    let config = null;
     try {
-      const r = await fetch("/api/config");
-      state.config = await r.json();
-    } catch (e) {
-      state.config = null;
+      const response = await fetch("/api/config");
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      config = await response.json();
+    } catch (error) {
+      config = null;
     }
 
-    // Prompt 版本选择器
-    const versions = (state.config && state.config.prompt_versions) || ["v3"];
-    const labels = { v1: "V1 · 基础", v2: "V2 · 结构化", v2_5_failed: "V2.5 · 失败留痕", v3: "V3 · 正式版" };
-    promptSelect.innerHTML = versions.map((v) =>
-      `<option value="${v}">${labels[v] || v}</option>`).join("");
-    promptSelect.value = (state.config && state.config.current_prompt) || "v3";
+    const versions = config && Array.isArray(config.prompt_versions) && config.prompt_versions.length
+      ? config.prompt_versions
+      : ["v3"];
+    promptSelect.replaceChildren(...versions.map((version) => {
+      const option = document.createElement("option");
+      option.value = version;
+      option.textContent = promptLabel(version);
+      return option;
+    }));
+    const current = (config && config.current_prompt) || "v3";
+    promptSelect.value = versions.includes(current) ? current : versions[versions.length - 1];
     state.promptVersion = promptSelect.value;
 
-    // 系统状态
-    const mock = !!(state.config && state.config.mock_mode);
-    $("#mode-badge").textContent = mock ? "本地 Mock 模式" : "真实大模型模式";
-    $("#mode-badge").className = "badge " + (mock ? "mock" : "real");
-    $("#model-name").textContent = (state.config && state.config.model) || "—";
-    $("#prompt-current").textContent = state.promptVersion;
-
-    // 工具列表
-    const tools = (state.config && state.config.tools) || [];
-    $("#tools-list").innerHTML = tools.map((t) =>
-      `<span class="chip">${t}</span>`).join("");
-
-    // 精选攻略卡片
-    renderGuideCards();
-
-    // 欢迎消息
-    renderWelcome(mock);
+    renderSettings(config);
   }
 
-  function renderWelcome(mock) {
-    messagesEl.innerHTML = "";
-    const tips = mock
-      ? "<p>当前为 <strong>本地 Mock 模式</strong>，点击右侧任意城市即可体验完整规划流程；填入 <code>.env</code> 中的 <code>LLM_API_KEY</code> 后启用真实大模型。</p>"
-      : "<p>告诉我你的<strong>目的地、天数、预算和偏好</strong>，我会查询实时天气、推算日期、核算预算，为你定制可执行的行程。</p>";
-    appendMessage("assistant", `<h2>👋 你好，我是智能旅行规划助手</h2>${tips}<p>也可以直接在右侧「精选攻略」点选一座城市试试。</p>`);
+  async function applyProvider() {
+    if (state.streaming) {
+      toast("当前回复还在生成，稍后再切换");
+      return;
+    }
+
+    const provider = providerSelect.value;
+    const apiKey = keyInput.value.trim();
+    const selected = providerSelect.options[providerSelect.selectedIndex];
+    const label = selected ? selected.textContent : provider;
+    llmApplyBtn.disabled = true;
+
+    try {
+      const response = await fetch("/api/llm_config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider, api_key: apiKey }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload.ok) {
+        throw new Error(payload.error || "切换失败");
+      }
+      keyInput.value = "";
+      toast(`已切换到 ${label}`);
+    } catch (error) {
+      toast(error && error.message ? error.message : "切换失败");
+    } finally {
+      llmApplyBtn.disabled = false;
+    }
   }
 
-  // ------------------------------------------------------------------
+  // ---------------------------------------------------------------------------
+  // 侧栏、主题与清空
+  // ---------------------------------------------------------------------------
+
+  function setSidebar(open) {
+    document.body.classList.toggle("sidebar-open", open);
+    sidebarOpenBtn.setAttribute("aria-expanded", String(open));
+    if (open) {
+      sidebarCloseBtn.focus({ preventScroll: true });
+    }
+  }
+
+  function applyTheme(theme) {
+    document.documentElement.setAttribute("data-theme", theme);
+    themeToggle.setAttribute("aria-label", theme === "dark" ? "切换到浅色主题" : "切换到深色主题");
+  }
+
+  function resetConversationUI() {
+    messagesEl.replaceChildren();
+    welcomeEl.hidden = false;
+    conversationEl.scrollTop = 0;
+    state.sessionId = createSessionId();
+  }
+
+  // ---------------------------------------------------------------------------
   // 事件绑定
-  // ------------------------------------------------------------------
-  function autoResize() {
-    inputEl.style.height = "auto";
-    inputEl.style.height = Math.min(inputEl.scrollHeight, 140) + "px";
-  }
+  // ---------------------------------------------------------------------------
 
-  function doSend() {
+  destinationList.addEventListener("click", (event) => {
+    const button = event.target.closest(".destination-item");
+    if (!button) return;
+    setSidebar(false);
+    sendMessage(button.dataset.q);
+  });
+
+  document.querySelectorAll(".starter").forEach((button) => {
+    button.addEventListener("click", () => sendMessage(button.dataset.q));
+  });
+
+  composerEl.addEventListener("submit", (event) => {
+    event.preventDefault();
     const text = inputEl.value;
+    if (state.streaming) {
+      toast("当前回复还在生成，请稍等");
+      return;
+    }
     inputEl.value = "";
     autoResize();
     sendMessage(text);
-  }
-
-  sendBtn.addEventListener("click", doSend);
-  inputEl.addEventListener("input", autoResize);
-  inputEl.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); doSend(); }
   });
 
-  // 精选攻略卡片
-  function renderGuideCards() {
-    const grid = $("#guide-grid");
-    if (!grid) return;
-    grid.innerHTML = CITY_GUIDES.map((g) => `
-      <button class="guide-card" data-q="${escapeHtml(g.q)}" title="规划${g.city}${g.days}行程">
-        <span class="guide-emoji">${g.emoji}</span>
-        <span class="guide-city">${g.city}<span class="guide-days">${g.days}</span></span>
-        <span class="guide-desc">${g.desc}</span>
-      </button>`).join("");
-    grid.querySelectorAll(".guide-card").forEach((card) => {
-      card.addEventListener("click", () => sendMessage(card.dataset.q));
-    });
+  function autoResize() {
+    inputEl.style.height = "auto";
+    inputEl.style.height = `${Math.min(inputEl.scrollHeight, 160)}px`;
   }
 
-  // 切换 Prompt 版本
-  promptSelect.addEventListener("change", async () => {
-    const v = promptSelect.value;
-    try {
-      const r = await fetch("/api/set_prompt", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prompt_version: v }),
-      });
-      if (r.ok) {
-        state.promptVersion = v;
-        $("#prompt-current").textContent = v;
-        messagesEl.innerHTML = "";
-        renderWelcome(state.config && state.config.mock_mode);
-      } else {
-        promptSelect.value = state.promptVersion;
-      }
-    } catch (e) {
-      promptSelect.value = state.promptVersion;
+  inputEl.addEventListener("input", autoResize);
+  inputEl.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      composerEl.requestSubmit();
     }
   });
 
-  // 清空对话
+  providerSelect.addEventListener("change", () => {
+    keyInput.value = "";
+    keyInput.focus({ preventScroll: true });
+  });
+  llmApplyBtn.addEventListener("click", applyProvider);
+  keyInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      applyProvider();
+    }
+  });
+
+  promptSelect.addEventListener("change", async () => {
+    const next = promptSelect.value;
+    const previous = state.promptVersion;
+    if (next === previous) return;
+    if (state.streaming) {
+      promptSelect.value = previous;
+      toast("当前回复还在生成，稍后再切换");
+      return;
+    }
+
+    promptSelect.disabled = true;
+    try {
+      const response = await fetch("/api/set_prompt", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt_version: next }),
+      });
+      const payload = await response.json().catch(() => ({}));
+      if (!response.ok || !payload.ok) throw new Error(payload.error || "切换失败");
+      state.promptVersion = next;
+      resetConversationUI();
+      toast(`已切换到 ${promptLabel(next)}`);
+    } catch (error) {
+      promptSelect.value = previous;
+      toast(error && error.message ? error.message : "切换失败");
+    } finally {
+      promptSelect.disabled = false;
+    }
+  });
+
   clearBtn.addEventListener("click", async () => {
-    try { await fetch("/api/reset", { method: "POST" }); } catch (e) { /* ignore */ }
-    messagesEl.innerHTML = "";
-    renderWelcome(state.config && state.config.mock_mode);
+    if (state.streaming) {
+      toast("当前回复还在生成，稍后再清空");
+      return;
+    }
+    try {
+      await fetch("/api/reset", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: state.sessionId }),
+      });
+    } catch (error) {
+      toast("清空请求失败，已启动新的本地会话");
+    }
+    resetConversationUI();
+    inputEl.focus({ preventScroll: true });
   });
 
-  // 主题切换
-  const savedTheme = localStorage.getItem("tpa-theme") || "light";
-  document.documentElement.setAttribute("data-theme", savedTheme);
-  themeToggle.textContent = savedTheme === "dark" ? "☀️" : "🌙";
   themeToggle.addEventListener("click", () => {
-    const cur = document.documentElement.getAttribute("data-theme");
-    const next = cur === "dark" ? "light" : "dark";
-    document.documentElement.setAttribute("data-theme", next);
-    themeToggle.textContent = next === "dark" ? "☀️" : "🌙";
-    localStorage.setItem("tpa-theme", next);
+    const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+    applyTheme(next);
+    try {
+      localStorage.setItem("xingji-theme", next);
+    } catch (error) {
+      // 隐私模式下无法写入 localStorage 时忽略。
+    }
   });
 
+  sidebarOpenBtn.addEventListener("click", () => setSidebar(true));
+  sidebarCloseBtn.addEventListener("click", () => setSidebar(false));
+  scrim.addEventListener("click", () => setSidebar(false));
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") setSidebar(false);
+  });
+  window.addEventListener("resize", () => {
+    if (window.innerWidth > 980) setSidebar(false);
+  });
+
+  // ---------------------------------------------------------------------------
   // 初始化
+  // ---------------------------------------------------------------------------
+
+  let theme = "light";
+  try {
+    theme = localStorage.getItem("xingji-theme") || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  } catch (error) {
+    theme = "light";
+  }
+  applyTheme(theme);
+
+  renderDestinations();
   loadConfig();
 })();

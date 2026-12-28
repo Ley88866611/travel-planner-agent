@@ -1,10 +1,4 @@
-"""
-统一数据结构定义（Schemas）。
-
-设计目的：
-为前端同学（Web UI）、额外功能同学（RAG / 多智能体评审 / 导出）以及测试同学
-提供稳定的契约接口，避免多人 Git 协作时字段不一致。
-"""
+"""接口返回的数据结构。Web 界面、评测脚本和扩展模块共用这些字段。"""
 
 from __future__ import annotations
 
@@ -14,7 +8,7 @@ from typing import Any, Dict, List, Optional
 
 @dataclass
 class ToolCallRecord:
-    """单次工具调用的可观测记录（供前端展示调用链、供评测统计工具调用率）。"""
+    """单次工具调用记录，用于展示调用链和统计工具调用情况。"""
 
     step: int
     tool_name: str
@@ -61,7 +55,7 @@ class AgentMetadata:
 
 @dataclass
 class AgentResponse:
-    """智能体对外统一返回对象。"""
+    """智能体单次回复的统一返回对象。"""
 
     reply: str
     tool_calls: List[ToolCallRecord] = field(default_factory=list)
@@ -69,7 +63,7 @@ class AgentResponse:
     metadata: Optional[AgentMetadata] = None
     blocked: bool = False
     needs_clarification: bool = False
-    extra: Dict[str, Any] = field(default_factory=dict)  # 预留给加分项模块挂载额外结构化数据（如地图点位、评审得分等）
+    extra: Dict[str, Any] = field(default_factory=dict)  # 扩展模块可挂载地图点位、评审得分等结构化数据
 
     def to_dict(self) -> Dict[str, Any]:
         return {

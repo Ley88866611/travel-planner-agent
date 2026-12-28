@@ -3,68 +3,146 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>智能旅行规划助手 · Travel Planner Agent</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🧭</text></svg>" />
-  <link rel="stylesheet" href="/static/style.css?v=20261225" />
+  <meta name="description" content="结合实时天气、景点距离与预算核算的旅行规划助手。" />
+  <title>行迹 · 智能旅行规划</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='16' cy='16' r='14' fill='none' stroke='%2323473f' stroke-width='2'/><path d='M22 10 17 17 10 22 15 15Z' fill='%23b9573e'/></svg>" />
+  <link rel="stylesheet" href="/static/style.css?v=20261228" />
 </head>
 <body>
-  <div class="app">
-    <!-- 顶栏 -->
-    <header class="topbar">
-      <div class="brand">
-        <span class="brand-logo">🧭</span>
-        <div class="brand-text">
-          <h1>智能旅行规划助手</h1>
-          <p>工具调用 · 安全护栏 · 防幻觉</p>
-        </div>
-      </div>
-      <div class="topbar-actions">
-        <label class="field" title="切换 Prompt 版本（会清空当前对话）">
-          <span class="field-label">Prompt</span>
-          <select id="prompt-select" class="select"></select>
-        </label>
-        <button id="theme-toggle" class="icon-btn" title="切换深浅色主题">🌙</button>
-        <button id="clear-btn" class="btn btn-ghost" title="清空当前多轮对话">清空</button>
-      </div>
-    </header>
+  <svg class="svg-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="icon-compass" viewBox="0 0 32 32">
+      <circle cx="16" cy="16" r="13.6" fill="none" stroke="currentColor" stroke-width="1.5" />
+      <path d="M21.8 10.2 17.5 17.5 10.2 21.8 14.5 14.5Z" fill="currentColor" />
+    </symbol>
+    <symbol id="icon-menu" viewBox="0 0 24 24">
+      <path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+    </symbol>
+    <symbol id="icon-close" viewBox="0 0 24 24">
+      <path d="m6 6 12 12M18 6 6 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+    </symbol>
+    <symbol id="icon-send" viewBox="0 0 24 24">
+      <path d="M5 12h13M12.5 6.5 18 12l-5.5 5.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+    </symbol>
+    <symbol id="icon-moon" viewBox="0 0 24 24">
+      <path d="M19.5 14.4A8 8 0 0 1 9.6 4.5 8.4 8.4 0 1 0 19.5 14.4Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
+    </symbol>
+    <symbol id="icon-sun" viewBox="0 0 24 24">
+      <circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.6" />
+      <path d="M12 2.5v2.2M12 19.3v2.2M2.5 12h2.2M19.3 12h2.2M5.3 5.3l1.6 1.6M17.1 17.1l1.6 1.6M18.7 5.3l-1.6 1.6M6.9 17.1l-1.6 1.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+    </symbol>
+  </svg>
 
-    <div class="layout">
-      <!-- 主聊天区 -->
-      <main class="chat-panel">
-        <div class="messages" id="messages"></div>
-
-        <div class="composer-wrap">
-          <div class="composer">
-            <textarea id="input" rows="1" placeholder="输入你的旅行想法，例如：帮我规划成都3天行程，预算2000元……"></textarea>
-            <button id="send-btn" class="send-btn" title="发送">➤</button>
+  <div class="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="目的地与设置">
+      <div class="sidebar-head">
+        <div class="brand">
+          <svg class="brand-mark" aria-hidden="true"><use href="#icon-compass"></use></svg>
+          <div>
+            <div class="brand-name">行迹</div>
+            <div class="brand-sub">智能旅行规划</div>
           </div>
-          <p class="composer-hint">Enter 发送 · Shift+Enter 换行</p>
         </div>
-      </main>
+        <button class="icon-button sidebar-close" id="sidebar-close" type="button" aria-label="关闭侧栏">
+          <svg class="icon" aria-hidden="true"><use href="#icon-close"></use></svg>
+        </button>
+      </div>
 
-      <!-- 右侧信息栏 -->
-      <aside class="sidebar">
-        <section class="card">
-          <div class="card-head">
-            <h2 class="card-title">🧳 精选攻略</h2>
-            <span class="card-sub">点击卡片，即刻生成专属行程</span>
+      <div class="sidebar-body">
+        <section class="sidebar-section">
+          <div class="section-heading">
+            <span>目的地</span>
+            <span class="section-meta">15 座城市资料</span>
           </div>
-          <div class="guide-grid" id="guide-grid"></div>
+          <div class="destination-list" id="destination-list"></div>
         </section>
 
-        <section class="card">
-          <h2 class="card-title">⚙️ 系统状态</h2>
-          <dl class="kv">
-            <div class="kv-row"><dt>运行模式</dt><dd><span id="mode-badge" class="badge">—</span></dd></div>
-            <div class="kv-row"><dt>模型</dt><dd id="model-name" class="mono">—</dd></div>
-            <div class="kv-row"><dt>Prompt 版本</dt><dd id="prompt-current" class="mono">—</dd></div>
-          </dl>
-          <div class="chips tools" id="tools-list"></div>
+        <section class="sidebar-section">
+          <div class="section-heading">
+            <span>设置</span>
+          </div>
+          <label class="select-row" for="prompt-select">
+            <span>Prompt 版本</span>
+            <select id="prompt-select"></select>
+          </label>
+          <label class="select-row" for="provider-select">
+            <span>大模型</span>
+            <select id="provider-select">
+              <option value="deepseek">DeepSeek</option>
+            </select>
+          </label>
+          <div class="key-row">
+            <label class="sr-only" for="llm-key-input">API Key</label>
+            <input id="llm-key-input" type="password" placeholder="API Key" autocomplete="off" autocapitalize="off" spellcheck="false" />
+            <button id="llm-apply-btn" type="button">切换</button>
+          </div>
+          <details class="tool-details">
+            <summary>工具 <span class="tool-count" id="tool-count">0</span></summary>
+            <ul class="tool-list" id="tool-list"></ul>
+          </details>
         </section>
-      </aside>
-    </div>
+      </div>
+    </aside>
+
+    <div class="scrim" id="scrim"></div>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button class="icon-button menu-button" id="sidebar-open" type="button" aria-label="打开目的地与设置" aria-controls="sidebar" aria-expanded="false">
+            <svg class="icon" aria-hidden="true"><use href="#icon-menu"></use></svg>
+          </button>
+          <div class="topbar-title">
+            <span class="topbar-kicker">规划对话</span>
+          </div>
+        </div>
+        <div class="topbar-actions">
+          <button class="icon-button" id="theme-toggle" type="button" aria-label="切换深浅色主题">
+            <svg class="icon icon-moon" aria-hidden="true"><use href="#icon-moon"></use></svg>
+            <svg class="icon icon-sun" aria-hidden="true"><use href="#icon-sun"></use></svg>
+          </button>
+          <button class="text-button" id="clear-btn" type="button">清空对话</button>
+        </div>
+      </header>
+
+      <section class="conversation" id="conversation">
+        <div class="welcome" id="welcome">
+          <p class="eyebrow">旅行计划</p>
+          <h1>想去哪里走走？</h1>
+          <p class="welcome-lead">写下目的地、时间和预算，我会先查天气和景点，再排好每天的安排与花费。</p>
+          <div class="starters">
+            <button class="starter" type="button" data-q="帮我规划成都3天行程，预算2000元，喜欢大熊猫和美食">
+              <span class="starter-title">成都，三天</span>
+              <span class="starter-desc">大熊猫、美食，预算 2000 元</span>
+            </button>
+            <button class="starter" type="button" data-q="帮我规划杭州3天2夜行程，预算2000元，喜欢西湖和人文景观">
+              <span class="starter-title">杭州，三天</span>
+              <span class="starter-desc">西湖、人文，预算 2000 元</span>
+            </button>
+            <button class="starter" type="button" data-q="帮我规划西安4天3夜行程，预算2500元，想去兵马俑和陕西历史博物馆">
+              <span class="starter-title">西安，四天</span>
+              <span class="starter-desc">兵马俑、博物馆，预算 2500 元</span>
+            </button>
+          </div>
+        </div>
+        <div class="messages" id="messages" aria-live="polite"></div>
+      </section>
+
+      <footer class="composer-area">
+        <form class="composer" id="composer">
+          <label class="sr-only" for="input">输入旅行需求</label>
+          <textarea id="input" rows="1" maxlength="4000" autocomplete="off" placeholder="例如：成都三天，预算 2000"></textarea>
+          <button class="send-button" id="send-btn" type="submit" aria-label="发送">
+            <svg class="icon" aria-hidden="true"><use href="#icon-send"></use></svg>
+          </button>
+        </form>
+        <div class="composer-foot">
+          <span>Enter 发送，Shift + Enter 换行</span>
+        </div>
+      </footer>
+    </main>
   </div>
 
-  <script src="/static/app.js?v=20261225"></script>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="/static/app.js?v=20261228"></script>
 </body>
 </html>
