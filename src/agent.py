@@ -20,7 +20,7 @@ StepCallbackFn = Callable[[Dict[str, Any]], None]
 
 
 def _summarize_tool_result(tool_name: str, result: Dict[str, Any]) -> str:
-    """把工具返回的 JSON 压成一行摘要，供前端展示工具轨迹。"""
+    """把工具返回的 JSON 压成一行摘要，供前端展示工具轨迹"""
     status = result.get("status", "success")
     if status == "error":
         return f"调用失败：{result.get('error', '未知错误')}"
@@ -47,7 +47,7 @@ def _summarize_tool_result(tool_name: str, result: Dict[str, Any]) -> str:
 
 
 class TravelAgent:
-    """旅行规划智能体。工具与 LLM 均可替换，便于测试和扩展。"""
+    """旅行规划智能体 工具与 LLM 均可替换"""
 
     def __init__(
         self,
@@ -60,6 +60,7 @@ class TravelAgent:
         enable_safety: bool = True,
         mock_mode: Optional[bool] = None,
     ) -> None:
+        
         load_env_file()
         self.llm = llm_client or LLMClient(mock_mode=mock_mode)
         self.tool_registry = tool_registry or ToolRegistry()
@@ -78,17 +79,18 @@ class TravelAgent:
         self._sessions_guard = threading.Lock()
         self._post_hooks: List[PostHookFn] = []
 
+
     # --------------------------------------------------------------------------
     # 扩展与配置接口
     # --------------------------------------------------------------------------
     def set_prompt_version(self, version: str) -> None:
-        """动态切换 Prompt 版本（v1 / v2 / v2_5_failed / v3），便于对比实验。"""
+        """动态切换 Prompt 版本 v1 / v2 / v2_5_failed / v3 便于对比实验。"""
         # 校验版本号有效性
         get_system_prompt(version)
         self.prompt_version = version.lower().strip()
 
     def set_llm_provider(self, provider: str, api_key: Optional[str] = None) -> None:
-        """切换模型平台；api_key 省略时沿用该平台已保存在内存中的密钥。"""
+        """切换模型平台 api_key 省略时沿用该平台已保存在内存中的密钥。"""
         self.llm.switch_provider(provider, api_key)
 
     def register_tool(
@@ -138,7 +140,7 @@ class TravelAgent:
             if not resp.blocked:
                 history.append({"role": "user", "content": user_message})
                 history.append({"role": "assistant", "content": resp.reply})
-                # 只保留最近 12 轮（24 条消息），避免上下文无限增长。
+                # 只保留最近 12 轮，避免上下文无限增长。
                 if len(history) > 24:
                     del history[:-24]
             return resp
@@ -156,7 +158,7 @@ class TravelAgent:
         clean_history = self._normalize_history(history)
         prompt_version = self.prompt_version
 
-        # 阶段 1：输入前置安全与边界护栏
+        # 阶段：输入前置安全与边界护栏
         if self.enable_safety:
             allowed, refused_reply, in_events = self.safety.check_input(user_message)
             safety_events.extend(in_events)
@@ -180,7 +182,7 @@ class TravelAgent:
                 )
                 return blocked_response
 
-        # 阶段 2：组装 System Prompt 与多轮上下文
+        # 阶段：组装 System Prompt 与多轮上下文
         system_prompt = get_system_prompt(prompt_version)
         messages: List[Dict[str, Any]] = [{"role": "system", "content": system_prompt}]
         messages.extend(clean_history)
@@ -195,7 +197,7 @@ class TravelAgent:
         used_model = self.llm.model
         steps_taken = 0
 
-        # 阶段 3：手写原生 Function Calling 多步推理循环
+        # 阶段:原生 Function Calling 多步推理循环
         for step in range(1, self.max_steps + 1):
             steps_taken = step
             self._emit(on_step, {"type": "llm_thinking", "step": step})

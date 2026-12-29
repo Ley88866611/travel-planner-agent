@@ -21,7 +21,7 @@ from src.llm_providers import (
 
 
 def load_env_file(env_path: Optional[str] = None) -> None:
-    """加载项目根目录下的 .env，不覆盖已存在的系统环境变量。"""
+    """加载项目根目录下的 .env 不覆盖已存在的系统环境变量。"""
     target = Path(env_path) if env_path else Path(__file__).resolve().parent.parent / ".env"
     if target.exists():
         load_dotenv(dotenv_path=target, override=False)

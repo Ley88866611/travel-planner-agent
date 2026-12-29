@@ -55,6 +55,8 @@ WMO_WEATHER_MAP: Dict[int, str] = {
 }
 
 
+
+
 def _http_get_json(url: str, params: Optional[Dict[str, Any]] = None, timeout: Optional[float] = None) -> Any:
     """GET 并解析 JSON；网络错误交给调用方处理。"""
     if os.environ.get("TOOL_OFFLINE_MODE", "false").lower() in ("1", "true", "yes"):
